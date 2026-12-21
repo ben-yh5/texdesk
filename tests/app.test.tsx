@@ -2788,6 +2788,33 @@ describe("starters, folder types and layouts", () => {
     await waitFor(() => shown()?.querySelector(".ov-h1")?.textContent === "1-CS101");
   });
 
+  it("a Subfolders list reorders with ⌥↑/⌥↓ and dragging, saved as the folder's order", async () => {
+    const ws = {
+      version: 1,
+      folderTypes: { term: { label: "Term", overview: "term", children: ["class"] }, class: { label: "Class" } },
+      folders: { Fa30: { type: "term" }, "Fa30/1-CS101": { type: "class" }, "Fa30/MATH210": { type: "class" } },
+      overviews: { term: { blocks: [{ type: "header" }, { type: "subfolders" }] } },
+    };
+    const b = await boot({ ...files, [`${W}/Fa30/MATH210/notes/a.tex`]: "a", [`${W}/.texdesk/workspace.json`]: JSON.stringify(ws) }, `${W}/Fa30/1-CS101/hw/hw1.tex`);
+    await waitFor(() => b.editor()?.state.doc.length);
+    await menu(b, "Fa30", "Open Overview in New Tab");
+    const subRows = () => [...b.root.querySelectorAll<HTMLElement>(".overview-pane .ov-sub-row")];
+    const names = () => subRows().map((r) => r.querySelector(".ov-group-name")!.textContent).join();
+    const order = () => JSON.stringify(wsOf(b).folders.Fa30.order);
+    await waitFor(() => names() === "1-CS101,MATH210");
+    subRows()[1].dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", altKey: true, bubbles: true }));
+    await waitFor(() => order() === '["MATH210","1-CS101"]');
+    await waitFor(() => names() === "MATH210,1-CS101");
+    expect(wsOf(b).folders.Fa30.type).toBe("term");
+    // Drag 1-CS101 back above MATH210.
+    subRows()[1].dispatchEvent(new Event("dragstart", { bubbles: true }));
+    subRows()[0].dispatchEvent(new MouseEvent("dragover", { bubbles: true, cancelable: true, clientY: 0 }));
+    expect(subRows()[0].classList.contains("ov-insert")).toBe(true);
+    subRows()[0].dispatchEvent(new Event("drop", { bubbles: true, cancelable: true }));
+    await waitFor(() => order() === '["1-CS101","MATH210"]');
+    await waitFor(() => names() === "1-CS101,MATH210");
+  });
+
   it("an upgrade from the old setup files is offered once, and keeps everything working", async () => {
     const old = {
       [`${W}/.texdesk/config.toml`]: '[vars]\nauthor = "Ada"\n',

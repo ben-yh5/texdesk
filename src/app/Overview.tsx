@@ -1,7 +1,7 @@
 // A folder overview tab: the blocks of the folder's overview layout (Header, New buttons, Files,
 // Subfolders), each showing what its rules pick. In Files, a subfolder with its own type (a
-// class in a term) is a link to its own overview, with its New buttons. Drag a row (or ⌥↑/⌥↓)
-// to reorder it within its folder; the order is saved in workspace.json. "Edit layout" turns the
+// class in a term) is a link to its own overview, with its New buttons. Drag a row (or ⌥↑/⌥↓),
+// in Files or in a Subfolders list, to reorder it within its folder; the order is saved in workspace.json. "Edit layout" turns the
 // page into an editor for its blocks. Going to another folder's overview from here happens in
 // this tab (⌘-click for a new one). The models come from workspace/overview.ts.
 
@@ -301,6 +301,63 @@ export function Overview(props: OverviewProps) {
     );
   };
 
+  /** A Subfolders list's rows: drag (or ⌥↑/⌥↓) to reorder rows that share a folder. */
+  type SubRows = Extract<ResolvedBlock, { type: "subfolders" }>["rows"];
+  const parentOf = (path: string) => path.slice(0, Math.max(path.lastIndexOf("/"), 0));
+  const siblings = (rows: SubRows, group: string) => rows.filter((r) => parentOf(r.path) === group).map((r) => r.name);
+  const subRowProps = (rows: SubRows, row: SubRows[number]) => {
+    const group = parentOf(row.path);
+    const reorder = (next: string[]) => { if (next.join("/") !== siblings(rows, group).join("/")) props.onReorder(group, next); };
+    return {
+      draggable: true,
+      onKeyDown: (e: KeyboardEvent) => {
+        if (e.key === "Enter") { props.onOverview(row.path, mod(e)); return; }
+        if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+          e.preventDefault();
+          reorder(moveName(siblings(rows, group), row.name, e.key === "ArrowUp" ? -1 : 1));
+        }
+      },
+      onDragStart: (e: DragEvent) => {
+        e.dataTransfer?.setData("text/plain", row.name);
+        if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
+        setDrag({ group, name: row.name });
+        setTimeout(() => setLifted(!!drag()));
+      },
+      onDragEnd: () => { setDrag(null); setDropBefore(null); setLifted(false); },
+      onDragOver: (e: DragEvent) => {
+        const d = drag();
+        if (!d || d.group !== group) return;
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+        const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+        const after = r.height > 0 && e.clientY > r.top + r.height / 2;
+        const names = siblings(rows, group);
+        const before = after ? names[names.indexOf(row.name) + 1] ?? null : row.name;
+        const moves = placeName(names, d.name, before).join("/") !== names.join("/");
+        setDropBefore(moves ? { group, name: before } : null);
+      },
+      onDrop: (e: DragEvent) => {
+        const d = drag();
+        const at = dropBefore();
+        if (!d || d.group !== group) return;
+        e.preventDefault();
+        setDrag(null);
+        setDropBefore(null);
+        setLifted(false);
+        if (at && at.group === group) reorder(placeName(siblings(rows, group), d.name, at.name));
+      },
+    };
+  };
+  const subRowClass = (rows: SubRows, row: SubRows[number]) => {
+    const group = parentOf(row.path);
+    const d = drag();
+    const at = dropBefore();
+    const mine = lifted() && d && d.group === group && d.name === row.name ? "ov-dragging" : "";
+    if (!at || at.group !== group) return mine;
+    if (at.name === row.name) return `${mine} ov-insert`;
+    return at.name === null && siblings(rows, group).at(-1) === row.name ? `${mine} ov-insert-after` : mine;
+  };
+
   const NewButtons = (p: { actions: NewAction[] }) => (
     <Show when={p.actions.length}>
       <span class="ov-new">
@@ -351,7 +408,7 @@ export function Overview(props: OverviewProps) {
                 <For each={b.rows}>
                   {(row) => (
                     <Show when={b.display === "full" && p.depth < 1} fallback={
-                      <div class="ov-sub-row" tabindex={0} role="button" onClick={(e) => props.onOverview(row.path, mod(e))} onAuxClick={middle(() => props.onOverview(row.path, true))} onContextMenu={menu({ path: row.path, folder: true })} onKeyDown={(e) => { if (e.key === "Enter") props.onOverview(row.path, mod(e)); }}>
+                      <div class={`ov-sub-row ${subRowClass(b.rows, row)}`} tabindex={0} role="button" onClick={(e) => props.onOverview(row.path, mod(e))} onAuxClick={middle(() => props.onOverview(row.path, true))} onContextMenu={menu({ path: row.path, folder: true })} {...subRowProps(b.rows, row)}>
                         <span class="ov-group-name">{row.name}</span>
                         <Show when={row.label}><span class="ov-kind">{row.label}</span></Show>
                         <For each={row.fields}>{(f) => <span class="ov-field">{f.value}</span>}</For>
@@ -409,7 +466,7 @@ export function Overview(props: OverviewProps) {
               onScroll={(e) => props.scroll?.save(e.currentTarget.scrollTop)}>
               <BlocksView blocks={blocks()} depth={0} />
               <Show when={!blocks().length}><div class="ov-empty">This layout has no blocks — click Edit layout to add some</div></Show>
-              <Show when={blocks().some((b) => b.type === "files" && b.reorderable)}>
+              <Show when={blocks().some((b) => (b.type === "files" && b.reorderable) || (b.type === "subfolders" && b.display === "compact" && b.rows.length > 1))}>
                 <div class="ov-hint">Drag to reorder (or ⌥↑ ⌥↓). Files you haven't placed follow, oldest first.</div>
               </Show>
             </div>
